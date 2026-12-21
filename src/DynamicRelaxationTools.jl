@@ -37,6 +37,8 @@ included.
   solutions (the predictor of implicit ODE solvers)
 - [`solve_krylov!`](@ref), [`krylov_fields`](@ref): Krylov methods of Krylov.jl (CG, CR, MINRES, FGMRES, GMRES) on the
   same residuals and fields, preconditioned by any of the above ([`precondition!`](@ref)); with `using Krylov`
+- [`DefectCorrection`](@ref), [`dc_step!`](@ref), [`defect_correction!`](@ref): mixed precision, the state and its
+  residual in high precision (CPU, Float64), rough corrections in low precision (GPU, Float32) by DR or Krylov
 
 Each has an in-place form (`probe!`, `diagonal_preconditioner!`, `λmax_gershgorin!`, `λmax_lanczos!`,
 `fsai_preconditioner!`) that works in a
@@ -65,6 +67,7 @@ include("nonlinear.jl")
 include("stopping.jl")
 include("extrapolation.jl")
 include("krylov.jl")          # Krylov.jl solvers on DRT fields (package extension: `using Krylov`)
+include("defect_correction.jl")  # mixed precision: high-precision state, low-precision corrections
 
 export probe, diagonal_preconditioner, λmax_gershgorin, λmax_lanczos, gershgorin_rows
 export ProbeWorkspace, LanczosWorkspace, probe!, diagonal_preconditioner!, λmax_gershgorin!, λmax_lanczos!
@@ -78,5 +81,6 @@ export Relaxation, relax!
 export StoppingCriterion, set_reference!, reset_reference!, reset_window!, residual_error!
 export lagrange_weights, Extrapolation, extrapolate!, reset_extrapolation!, restore_previous!
 export precondition!, residual_sign, krylov_fields, solve_krylov!
+export DefectCorrection, dc_step!, defect_correction!, residual_to_lo!, add_correction!
 
 end
