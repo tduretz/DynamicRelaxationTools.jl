@@ -35,6 +35,8 @@ included.
   scaled) residuals, or an estimate of the solution error
 - [`Extrapolation`](@ref), [`extrapolate!`](@ref): initial guesses in time loops, extrapolation of the previous
   solutions (the predictor of implicit ODE solvers)
+- [`solve_krylov!`](@ref), [`krylov_fields`](@ref): Krylov methods of Krylov.jl (CG, CR, MINRES, FGMRES, GMRES) on the
+  same residuals and fields, preconditioned by any of the above ([`precondition!`](@ref)); with `using Krylov`
 
 Each has an in-place form (`probe!`, `diagonal_preconditioner!`, `λmax_gershgorin!`, `λmax_lanczos!`,
 `fsai_preconditioner!`) that works in a
@@ -62,6 +64,7 @@ include("powell_hestenes.jl")
 include("nonlinear.jl")
 include("stopping.jl")
 include("extrapolation.jl")
+include("krylov.jl")          # Krylov.jl solvers on DRT fields (package extension: `using Krylov`)
 
 export probe, diagonal_preconditioner, λmax_gershgorin, λmax_lanczos, gershgorin_rows
 export ProbeWorkspace, LanczosWorkspace, probe!, diagonal_preconditioner!, λmax_gershgorin!, λmax_lanczos!
@@ -74,5 +77,6 @@ export PHControl, ph_begin!, ph_check!, ph_penalty, ph_penalty!
 export Relaxation, relax!
 export StoppingCriterion, set_reference!, reset_reference!, reset_window!, residual_error!
 export lagrange_weights, Extrapolation, extrapolate!, reset_extrapolation!, restore_previous!
+export precondition!, residual_sign, krylov_fields, solve_krylov!
 
 end
