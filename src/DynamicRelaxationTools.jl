@@ -27,14 +27,19 @@ included.
   rediscretised coarse levels, matrix-free (DR iterations nearly independent of the resolution)
 - [`DRParams`](@ref), [`update_dr_parameters!`](@ref): DR iteration parameters, λmin-based damping (Rayleigh quotient)
   or AR-DR (adaptive-restart momentum)
-- [`PHControl`](@ref), [`ph_penalty`](@ref): Powell-Hestenes outer loops, inexact (balanced) inner solves and penalty
-  parameter from the viscosity field
+- [`PHControl`](@ref), [`ph_penalty`](@ref), [`PHDeflation`](@ref): Powell-Hestenes outer loops, inexact (balanced)
+  inner solves, penalty parameter from the viscosity field, and deflation of soft pressure modes (e.g. the level of
+  the pressure with a free surface)
 - [`Relaxation`](@ref), [`relax!`](@ref): linear or exponential relaxation of nonlinear quantities between DR
   iterations
 - [`StoppingCriterion`](@ref), [`residual_error!`](@ref): stopping tests combining relative and absolute (RMS,
   scaled) residuals, or an estimate of the solution error
 - [`Extrapolation`](@ref), [`extrapolate!`](@ref): initial guesses in time loops, extrapolation of the previous
   solutions (the predictor of implicit ODE solvers)
+- [`solve_krylov!`](@ref), [`krylov_fields`](@ref): Krylov methods of Krylov.jl (CG, CR, MINRES, FGMRES, GMRES) on the
+  same residuals and fields, preconditioned by any of the above ([`precondition!`](@ref)); with `using Krylov`
+- [`DefectCorrection`](@ref), [`dc_step!`](@ref), [`defect_correction!`](@ref): mixed precision, the state and its
+  residual in high precision (CPU, Float64), rough corrections in low precision (GPU, Float32) by DR or Krylov
 
 Each has an in-place form (`probe!`, `diagonal_preconditioner!`, `λmax_gershgorin!`, `λmax_lanczos!`,
 `fsai_preconditioner!`) that works in a
@@ -62,6 +67,8 @@ include("powell_hestenes.jl")
 include("nonlinear.jl")
 include("stopping.jl")
 include("extrapolation.jl")
+include("krylov.jl")          # Krylov.jl solvers on DRT fields (package extension: `using Krylov`)
+include("defect_correction.jl")  # mixed precision: high-precision state, low-precision corrections
 
 export probe, diagonal_preconditioner, λmax_gershgorin, λmax_lanczos, gershgorin_rows
 export ProbeWorkspace, LanczosWorkspace, probe!, diagonal_preconditioner!, λmax_gershgorin!, λmax_lanczos!
@@ -70,9 +77,11 @@ export FSAIPreconditioner, fsai_preconditioner!, fsai_preconditioner, fsai_mul!,
 export StarPatches, patch_preconditioner!, patch_preconditioner, patch_solve!
 export MultilevelPreconditioner, multilevel_preconditioner!, multilevel_apply!, λmax_multilevel!
 export dr_coefficients, ardr_coefficients, λmin_rayleigh, zeros_like, cpu_threads!
-export PHControl, ph_begin!, ph_check!, ph_penalty, ph_penalty!
+export PHControl, ph_begin!, ph_check!, ph_penalty, ph_penalty!, PHDeflation, ph_deflate!, ph_deflation_reset!
 export Relaxation, relax!
 export StoppingCriterion, set_reference!, reset_reference!, reset_window!, residual_error!
 export lagrange_weights, Extrapolation, extrapolate!, reset_extrapolation!, restore_previous!
+export precondition!, residual_sign, krylov_fields, solve_krylov!
+export DefectCorrection, dc_step!, defect_correction!, residual_to_lo!, add_correction!
 
 end

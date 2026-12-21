@@ -19,4 +19,7 @@ include("fd_prototypes.jl")          # residuals of the DR prototypes (GMD 2026)
     include("test_extrapolation.jl")    # initial guesses across time steps (Lagrange extrapolation, SHARP test)
     include("test_stopping.jl")      # stopping criteria: relative, absolute (RMS, scaled), error estimate
     include("test_scales.jl")        # fields in different units: h per field, scaled Gershgorin, round-off measure
+    include("test_krylov.jl")        # Krylov.jl methods on DRT residuals and preconditioners (extension; after the JLArrays tests)
+    include("test_ph_deflation.jl")      # deflation of soft pressure modes in PH loops (after the JLArrays tests)
+    include("test_defect_correction.jl")   # mixed-precision defect correction (Float64 state, Float32 inner solves)
 end

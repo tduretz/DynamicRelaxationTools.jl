@@ -141,12 +141,22 @@ ml_stokes(n) = (s = setup_stokes2D(n; comp=false); s[3][1] .= [sin(3i / n) * cos
             @test ml_dr_solve(residual_columns!, n -> setup_columns(n; m=1), n, :vcycle; layout=keep) ==
                   ml_dr_solve(res_vec!, setup_vec, n, :vcycle; layout=(:cell_dirichlet,))
         end
-        # three columns: far fewer iterations than Jacobi. (Not compared with one column: the repeated eigenvalues of
-        # the decoupled columns inflate the `:safe` Lanczos bound of λmax, 3.4 against 2.2 here, which slows AR-DR.)
+        # three columns: far fewer iterations than Jacobi, and the V-cycle needs as many as for one column
         jac = ml_dr_solve(residual_columns!, setup_columns, 1024, :jacobi; layout=keep)
         for kd in (:bpx, :vcycle)
             @test ml_dr_solve(residual_columns!, setup_columns, 1024, kd; layout=keep) < jac / 20
         end
+        @test ml_dr_solve(residual_columns!, setup_columns, 1024, :vcycle; layout=keep) <=
+              1.1 * ml_dr_solve(residual_columns!, n -> setup_columns(n; m=1), 1024, :vcycle; layout=keep)
+        # λmax of M A: the repeated eigenvalues of the decoupled columns do not inflate the `:safe` bound. (Lanczos
+        # stops once the top Ritz pair has converged; run on, the polluted last β gave 3.44 against 2.18.)
+        mkM(m) = (lv = [(; R=l[1], x=l[2], args=l[3]) for l in (setup_columns(1024 ÷ 2^i; m) for i in 0:8)];
+                  MultilevelPreconditioner(residual_columns!, lv; layout=keep, kind=:vcycle))
+        l1, l3 = λmax_multilevel!(mkM(1)), λmax_multilevel!(mkM(3))
+        @test l1.θ ≈ l3.θ rtol = 1e-3
+        @test l3.λmax < 1.1 * l3.θ && l1.λmax < 1.1 * l1.θ
+        @test l3.nsteps < 20
+        @test λmax_multilevel!(mkM(3); rtol=0).nsteps > l3.nsteps           # rtol = 0: no convergence stop
         R, x, a = setup_columns(16); R8, x8, a8 = setup_columns(8)
         @test_throws DimensionMismatch MultilevelPreconditioner(residual_columns!,
             [(; R, x, args=a), (; R=R8[:, 1:2], x=x8[:, 1:2], args=a8)]; layout=keep)
