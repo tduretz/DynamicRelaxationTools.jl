@@ -466,7 +466,7 @@ end
 # u = Σ c_j q_j is in the space of the start vector (a warm restart with v0 = u is consistent); z_j in lw.W, M⁻¹ w in
 # lw.vp, w in lw.w.
 function λmax_lanczos_M!(lw::LanczosWorkspace, M::StarPatches, residual!::F, R, x, args::Tuple;
-                         mask, k, v0, h, bound, base, reorthogonalize, seed) where {F}
+                         mask, k, v0, h, bound, base, reorthogonalize, rtol, seed) where {F}
     bound in (:ritz, :safe, :sharp) || throw(ArgumentError("bound: :ritz, :safe or :sharp"))
     1 <= k <= kmax(lw) || throw(ArgumentError("k = $k: 1 ≤ k ≤ $(kmax(lw)) (LanczosWorkspace size)"))
     reorthogonalize && throw(ArgumentError("λmax_lanczos! with patches: reorthogonalize is not supported"))
@@ -475,6 +475,7 @@ function λmax_lanczos_M!(lw::LanczosWorkspace, M::StarPatches, residual!::F, R,
     check_workspace(lw.x0, xs, "x"); check_workspace(lw.R0, Rs, "R"); check_workspace(M.x0, xs, "M")
     ms = masks(mask, xs)
     T  = realtype(xs)
+    tol = rtol === nothing ? sqrt(eps(T)) : Float64(rtol)
     th = T(h)
     s  = M.s[]
     s == 0 && throw(ArgumentError("λmax_lanczos!: patches not built (patch_preconditioner!)"))
@@ -524,7 +525,7 @@ function λmax_lanczos_M!(lw::LanczosWorkspace, M::StarPatches, residual!::F, R,
         zn = patch_solve!(lw.vp, M, w; mask)               # M⁻¹ w
         b  = sqrt(max(fdot(w, zn), zero(T)))
         β[j] = b
-        (j == k || b <= 10eps(T) * abs(a)) && break
+        (j == k || b <= 10eps(T) * abs(a) || ritz_converged(lw, α, β, j, tol)) && break
         let b = b
             tforeach((qc, wc) -> (qc .= wc ./ b), lw.Q[j+1], w)
             tforeach((zc, znc) -> (zc .= znc ./ b), z, zn)

@@ -58,3 +58,13 @@ function tri_topvector!(z, dd, ll, α, β, n, θ)
     end
     return z
 end
+
+"""
+Has the top Ritz pair of T (j × j) converged, `β_j |z_j| ≤ rtol θ` (the residual ‖B u − θ u‖ of the Ritz vector)?
+`w`: work vectors `z`, `dd`, `ll` (length ≥ j). Past this point the Lanczos vectors lose orthogonality: stop.
+"""
+function ritz_converged(w, α, β, j, rtol)
+    θ = tri_eigval(α, β, j, j)
+    z = tri_topvector!(w.z, w.dd, w.ll, α, β, j, θ)
+    return abs(β[j] * z[j]) <= rtol * abs(θ)
+end

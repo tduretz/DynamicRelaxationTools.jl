@@ -234,7 +234,7 @@ function MultilevelPreconditioner(residual!::F, problems::AbstractVector; layout
            lw=LanczosWorkspace(probs[l].Rs, probs[l].xs; k), sp)
     end
     lv = ntuple(_ -> map(c -> fill!(similar(c, eltype(c), size(c)), 0), xs1), 6)       # v, vp, Av, Avp, w, Aw
-    lz = (; α=zeros(k), β=zeros(k), k)
+    lz = (; α=zeros(k), β=zeros(k), z=zeros(k), dd=zeros(k), ll=zeros(k), k)
     M = MultilevelPreconditioner(residual!, probs, work, codes, kind, smoother, Float64(chebyshev_ratio), Int(ν), Int(νc),
                                  Ref(0), lz, lv)
     return multilevel_preconditioner!(M)
@@ -425,16 +425,23 @@ function update_dr_parameters!(p::DRParams, R, R0, ∂u∂τ, M::MultilevelPreco
 end
 
 """
-    l = λmax_multilevel!(M::MultilevelPreconditioner; k=M's k, bound=:safe, seed=1)
+    l = λmax_multilevel!(M::MultilevelPreconditioner; k=M's k, bound=:safe, rtol=√eps, seed=1)
 
-Largest eigenvalue of `M A` (A: the operator of level 1) by `k` Lanczos steps in the A-inner product, in which `M A` is
-self-adjoint: one application of A and one of M per step, no M⁻¹. Returns `(; λmax, θ, nsteps)`: `θ` the Ritz value,
-`λmax = θ` (`bound = :ritz`) or `θ + β_k` (`:safe`, an upper estimate for cold starts). Does not allocate on the CPU.
+Largest eigenvalue of `M A` (A: the operator of level 1) by at most `k` Lanczos steps in the A-inner product, in which
+`M A` is self-adjoint: one application of A and one of M per step, no M⁻¹. Returns `(; λmax, θ, nsteps)`: `θ` the Ritz
+value, `λmax = θ` (`bound = :ritz`) or `θ + β_k` (`:safe`, an upper estimate for cold starts).
+
+The iteration stops once the top Ritz pair has converged, `β_j |z_j| ≤ rtol θ` (`rtol` defaults to `√eps` of the
+field type). Past that point the short recurrence loses orthogonality (Paige), ghost copies of θ appear and the
+last `β`, which enters the `:safe` bound, is rounding noise; e.g. with repeated eigenvalues (decoupled identical
+blocks) it inflated λmax by 60%. Does not allocate on the CPU.
 """
-function λmax_multilevel!(M::MultilevelPreconditioner; k::Integer=M.lz.k, bound::Symbol=:safe, seed::Integer=1)
+function λmax_multilevel!(M::MultilevelPreconditioner; k::Integer=M.lz.k, bound::Symbol=:safe, rtol=nothing,
+                          seed::Integer=1)
     bound in (:ritz, :safe) || throw(ArgumentError("bound: :ritz or :safe"))
     v, vp, Av, Avp, w, Aw = M.lv; α, β = M.lz.α, M.lz.β; ms = M.probs[1].mask
     k = min(k, length(α)); T = realtype(v)                            # device scalars in the eltype (Metal: no Float64)
+    tol = rtol === nothing ? sqrt(eps(T)) : Float64(rtol)
     cforeach(v, ms, ntuple(identity, Val(length(v)))) do vc, mc, c
         launch!(random_at!, vc, mc, UInt64(seed) * 0x2545f4914f6cdd1d + UInt64(c))
     end
@@ -456,7 +463,7 @@ function λmax_multilevel!(M::MultilevelPreconditioner; k::Integer=M.lz.k, bound
         b2 <= 0 && j > 1 && break
         b = sqrt(max(b2, zero(b2)))
         α[j] = a; β[j] = b; nm = j
-        (b <= 10eps(realtype(v)) * abs(a) || j == k) && break
+        (b <= 10eps(realtype(v)) * abs(a) || j == k || ritz_converged(M.lz, α, β, j, tol)) && break
         let b = T(b)
             cforeach((pc, vc, wc) -> (pc .= vc; vc .= wc ./ b; nothing), vp, v, w)
             cforeach((pc, vc, wc) -> (pc .= vc; vc .= wc ./ b; nothing), Avp, Av, Aw)

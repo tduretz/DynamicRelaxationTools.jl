@@ -357,7 +357,7 @@ end
 
 # λmax_lanczos! with the keyword M: Lanczos on y ↦ G A Gᵀ y (base = :current: linearisation at the current x)
 function λmax_lanczos_M!(lw::LanczosWorkspace, M::FSAIPreconditioner, residual!::F, R, x, args::Tuple;
-                            mask, k, v0, h, bound, base, reorthogonalize, seed) where {F}
+                            mask, k, v0, h, bound, base, reorthogonalize, rtol, seed) where {F}
     xs = comps(x)
     check_workspace(M.x0, xs, "x")
     fcopy!(M.x0, xs)
@@ -370,7 +370,7 @@ function λmax_lanczos_M!(lw::LanczosWorkspace, M::FSAIPreconditioner, residual!
     end
     op = FSAIResidual(residual!, M, x, restructure(R, M.Rin))
     l  = λmax_lanczos!(lw, op, restructure(x, M.Rt), restructure(x, M.Y), args...; mask, k, v0, h, bound,
-                       base=:zero, reorthogonalize, seed)
+                       base=:zero, reorthogonalize, rtol, seed)
     fcopy!(xs, M.x0)
     residual!(R, x, args...)                                   # restore R(x) and the state of the residual
     return l

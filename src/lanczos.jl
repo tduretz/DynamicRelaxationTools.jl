@@ -59,7 +59,7 @@ end
 
 """
     l = λmax_lanczos!(lw, residual!, R, x, args...; D=nothing, M=nothing, mask=nothing, k=kmax, v0=nothing, h=1,
-                      bound=:safe, base=:current, reorthogonalize=false, seed=1)
+                      bound=:safe, base=:current, reorthogonalize=false, rtol=√eps, seed=1)
     l = λmax_lanczos(residual!, R, x, args...; k=20, kw...)
 
 Largest eigenvalue of `D⁻¹A` (`D` given: the diagonal of `A`, e.g. from [`diagonal_preconditioner`](@ref) or
@@ -81,6 +81,8 @@ residual evaluation per step. `s = ±1` makes `B` positive (`R = A x - b` or `R 
 - `bound`: which estimate `λmax` returns. `:ritz`, the Ritz value θ (a lower bound, converging from below); `:safe`,
   θ + |β_k| (an upper bound in practice, for cold starts); `:sharp`, θ + |β_k z_k| = ‖B u - θ u‖ (residual bound:
   an eigenvalue lies within it of θ; for warm starts, when θ is already close to λmax).
+- `rtol`: stop before `k` steps once the top Ritz pair has converged, `β_j |z_j| ≤ rtol θ` (default `√eps` of the field
+  type). Past that point the vectors lose orthogonality and the last `β` (in the `:safe` bound) is unreliable.
 - `reorthogonalize`: full reorthogonalisation against the stored Lanczos vectors. Without it, θ still converges to
   λmax (ghost copies only duplicate converged values).
 
@@ -94,10 +96,11 @@ Returns `(; λmax, θ, θmin, bound_safe, bound_sharp, u, s, nsteps, nres)`: `θ
 `nres` the residual evaluations.
 """
 function λmax_lanczos!(lw::LanczosWorkspace, residual!::F, R, x, args::Vararg{Any,N}; D=nothing, M=nothing, mask=nothing,
-                       k=kmax(lw), v0=nothing, h=1, bound=:safe, base=:current, reorthogonalize=false, seed=1) where {F,N}
+                       k=kmax(lw), v0=nothing, h=1, bound=:safe, base=:current, reorthogonalize=false, rtol=nothing,
+                       seed=1) where {F,N}
     if M !== nothing                                       # FSAI (G A Gᵀ, src/fsai.jl) or patches (src/patches.jl)
         D === nothing || throw(ArgumentError("λmax_lanczos!: give either D (Jacobi) or M (FSAI, patches)"))
-        return λmax_lanczos_M!(lw, M, residual!, R, x, args; mask, k, v0, h, bound, base, reorthogonalize, seed)
+        return λmax_lanczos_M!(lw, M, residual!, R, x, args; mask, k, v0, h, bound, base, reorthogonalize, rtol, seed)
     end
     bound in (:ritz, :safe, :sharp) || throw(ArgumentError("bound: :ritz, :safe or :sharp"))
     1 <= k <= kmax(lw) || throw(ArgumentError("k = $k: 1 ≤ k ≤ $(kmax(lw)) (LanczosWorkspace size)"))
@@ -106,6 +109,7 @@ function λmax_lanczos!(lw::LanczosWorkspace, residual!::F, R, x, args::Vararg{A
     check_workspace(lw.x0, xs, "x"); check_workspace(lw.R0, Rs, "R")
     ms = masks(mask, xs)
     T  = realtype(xs)
+    tol = rtol === nothing ? sqrt(eps(T)) : Float64(rtol)
     th = T(h); ih = one(T) / th
     lanczos_scaling!(lw.W, D, ms)
     s  = D === nothing ? 0 : diagonal_sign(comps(D))
@@ -161,7 +165,7 @@ function λmax_lanczos!(lw::LanczosWorkspace, residual!::F, R, x, args::Vararg{A
         end
         b = fnorm(w)
         β[j] = b
-        (b <= 10eps(T) * abs(a) || j == k) && break
+        (b <= 10eps(T) * abs(a) || j == k || ritz_converged(lw, α, β, j, tol)) && break
         let b = b
             tforeach((qc, wc) -> (qc .= wc ./ b), lw.Q[j+1], w)   # next Lanczos vector
         end
