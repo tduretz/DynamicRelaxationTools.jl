@@ -110,3 +110,106 @@ function _median(x)
     n = length(v)
     return isodd(n) ? v[(n+1)÷2] : (v[n÷2] + v[n÷2+1])/2
 end
+
+"""
+    d = PHDeflation(modes...; stiffness=nothing, weights=nothing, memory=3, maxratio=100)
+    c = ph_deflate!(P, Rp, γ, d; ω=1)
+    ph_deflation_reset!(d)
+
+Deflation of soft pressure modes in a Powell-Hestenes loop. The update `P ← P + γ Rp` reduces the error along an
+eigenvector `φ` of the Schur complement `S` (eigenvalue `s`) by the factor `1/(1 + γ s)`, close to one for a soft mode
+`γ s ≪ 1`: e.g. the level of the pressure with a free surface held by a stabilisation spring `k` (`s = 1/(k H)`, `H` the
+depth), or the pressure of a weakly coupled region. After the plain update, `ph_deflate!` corrects `P` along each mode:
+
+    P ← P + c φ,   c = ω r / s,   r = ⟨φ, Rp⟩ / ⟨φ, φ⟩     (with the plain update: the exact correction along φ)
+
+- `modes`: arrays of the shape of `P`, or `:constant` (default when no mode is given) for the uniform pressure. Each
+  mode is corrected independently: they should be (nearly) S-orthogonal, e.g. constants on disjoint regions.
+- `stiffness`: `s` per mode (a number, or a tuple/vector with one entry per mode), in the units of `Rp / P` (e.g.
+  `Rp = -∇·v`: `s = 1/(k H)` for the free-surface level). `nothing`: estimated by a secant along the mode from successive
+  PH iterations, `ŝ_γ = (r_prev - r) / Δ_prev` (`Δ_prev` the total increment of `P` along φ at the previous update), and
+  `c = ω (r / ŝ_γ - Δ_plain)` with `Δ_plain = ⟨φ, γ Rp⟩ / ⟨φ, φ⟩`. No correction until two iterations are recorded, or
+  when no estimate is positive. With inexact inner solves the response to a large correction is not complete at the
+  next PH iteration: the secant then underestimates `ŝ_γ`, and the correction overshoots. The largest positive estimate
+  of the last `memory` iterations is used (an overestimate only under-corrects), and `|c| ≤ maxratio |Δ_plain|`.
+  A known stiffness is more robust: prefer it when the physics gives it.
+- `weights`: inner-product weights (e.g. cell volumes on a non-uniform grid), `nothing`: unweighted.
+- `γ`: the penalty used in the plain update (a number or a field).
+- `ω`: relaxation of the correction.
+
+Call `ph_deflate!(P, Rp, γ, d)` right after `P .+= γ .* Rp`, with the same `Rp` (the residual before the update).
+Returns the corrections `c` (a vector, one per mode). `ph_deflation_reset!` forgets the secant history (e.g. at a new
+time step, or after a change of the coefficients). Works on any array backend (one reduction per mode and product).
+"""
+mutable struct PHDeflation{M<:Tuple,W,T<:AbstractFloat}
+    modes::M
+    w::W
+    s::Vector{T}        # given stiffness (NaN: estimated)
+    r::Vector{T}        # previous projected residual
+    Δ::Vector{T}        # previous total increment along the mode
+    ŝ::Matrix{T}        # last secant estimates (memory × modes; NaN: none)
+    n::Int              # updates recorded since the last reset
+    maxratio::T
+end
+function PHDeflation(modes...; stiffness=nothing, weights=nothing, memory=3, maxratio=100,
+                     T::Type{<:AbstractFloat}=Float64)
+    ms = isempty(modes) ? (:constant,) : modes
+    for m in ms
+        (m === :constant || m isa AbstractArray) || throw(ArgumentError("PHDeflation: a mode is an array or :constant"))
+    end
+    nm = length(ms)
+    s = stiffness === nothing ? fill(T(NaN), nm) :
+        stiffness isa Number  ? fill(T(stiffness), nm) : T.(collect(stiffness))
+    length(s) == nm || throw(DimensionMismatch("stiffness: one value per mode ($nm)"))
+    all(x -> isnan(x) || x > 0, s) || throw(ArgumentError("stiffness must be positive"))
+    maxratio > 0 || throw(ArgumentError("maxratio must be positive"))
+    memory >= 1 || throw(ArgumentError("memory ≥ 1"))
+    return PHDeflation{typeof(ms),typeof(weights),T}(ms, weights, s, zeros(T, nm), zeros(T, nm),
+                                                     fill(T(NaN), memory, nm), 0, T(maxratio))
+end
+
+ph_deflation_reset!(d::PHDeflation) = (d.n = 0; fill!(d.r, 0); fill!(d.Δ, 0); fill!(d.ŝ, NaN); d)
+
+# ⟨φ, a⟩ and ⟨φ, φ⟩ (weights w), on any backend; φ = :constant without a ones array
+_pdot(::Val{:constant}, a, ::Nothing) = Float64(sum(a))
+_pdot(::Val{:constant}, a, w)         = Float64(mapreduce(*, +, w, a))
+_pdot(φ::AbstractArray, a, ::Nothing) = Float64(mapreduce(*, +, φ, a))
+_pdot(φ::AbstractArray, a, w)         = Float64(sum(w .* φ .* a))
+_pnorm2(::Val{:constant}, P, ::Nothing) = Float64(length(P))
+_pnorm2(::Val{:constant}, P, w)         = Float64(sum(w))
+_pnorm2(φ::AbstractArray, P, w)         = _pdot(φ, φ, w)
+_mode(m) = m === :constant ? Val(:constant) : m
+_scaled(γ::Number, Rp) = Rp                     # (γ uniform: Δ_plain = γ r, no product field)
+_scaled(γ, Rp)         = γ .* Rp
+
+function ph_deflate!(P, Rp, γ, d::PHDeflation{M,W,T}; ω=1) where {M,W,T}
+    size(Rp) == size(P) || throw(DimensionMismatch("P and Rp: same size"))
+    c = zeros(T, length(d.modes))
+    for (i, m) in enumerate(d.modes)
+        φ  = _mode(m)
+        φφ = _pnorm2(φ, P, d.w)
+        r  = _pdot(φ, Rp, d.w) / φφ
+        Δp = γ isa Number ? Float64(γ) * r : _pdot(φ, _scaled(γ, Rp), d.w) / φφ
+        ci = 0.0
+        if !isnan(d.s[i])
+            ci = ω * r / d.s[i]
+        elseif d.n >= 1
+            ŝn = d.Δ[i] != 0 ? (d.r[i] - r) / d.Δ[i] : NaN   # effective (augmented) stiffness along φ
+            mem = size(d.ŝ, 1)
+            d.ŝ[mod1(d.n, mem), i] = isfinite(ŝn) && ŝn > 0 ? ŝn : NaN
+            ŝ = maximum(x -> isnan(x) ? -Inf : x, view(d.ŝ, :, i))   # conservative: the largest recent estimate
+            if ŝ > 0
+                ci = ω * (r / ŝ - Δp)
+                lim = d.maxratio * abs(Δp)
+                ci = clamp(ci, -lim, lim)
+            end
+        end
+        if ci != 0
+            cT = eltype(P)(ci)                          # (a Float64 scalar must not reach a Float32 kernel)
+            m === :constant ? (P .+= cT) : (P .+= cT .* m)
+        end
+        d.r[i] = r; d.Δ[i] = Δp + ci; c[i] = ci
+    end
+    d.n += 1
+    return c
+end
