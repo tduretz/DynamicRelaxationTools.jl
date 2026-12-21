@@ -17,12 +17,13 @@
 # Chebyshev polynomial on [λmax/m, 1.05 λmax], which needs λmax within about 15 %). DR uses them as
 # the Jacobi preconditioner: ∂u∂τ = β ∂u∂τ - s M R. λmin cannot be estimated in the M⁻¹ norm: use AR-DR.
 
-const LAYOUT_CODES = (face=1, cell=2, cell_dirichlet=3, node=4, cell_constant=5)
+const LAYOUT_CODES = (face=1, cell=2, cell_dirichlet=3, node=4, cell_constant=5, keep=6)
 layout_code(s::Symbol) = haskey(LAYOUT_CODES, s) ? LAYOUT_CODES[s] :
-    throw(ArgumentError("layout: :face, :cell, :cell_dirichlet, :node or :cell_constant, got :$s"))
+    throw(ArgumentError("layout: :face, :cell, :cell_dirichlet, :node, :cell_constant or :keep, got :$s"))
 
 "Coarse number of entries along one direction (fine n), or an error if n cannot be coarsened."
 function coarse_length(code::Int, n::Int)
+    code == 6 && return n                                           # not coarsened (e.g. a thin direction)
     if code == 1                                                    # interior faces: 2m - 1 -> m - 1
         isodd(n) && n >= 3 || throw(ArgumentError("layout :face needs an odd number ≥ 3 of entries, got $n"))
         return (n - 1) ÷ 2
@@ -42,7 +43,9 @@ end
 "Prolongation along d: out (fine along d) from c (coarse along d), other directions of equal size."
 @inline function prolong_line_at!(I::CartesianIndex, out, c, d, code)
     T = eltype(out); i = I[d]; m = size(c, d)
-    @inbounds if code == 1                                          # faces: coincident, then midpoints
+    @inbounds if code == 6                                          # not coarsened: identity
+        v = c[I]
+    elseif code == 1                                                # faces: coincident, then midpoints
         if iseven(i)
             v = c[setdim(I, d, i ÷ 2)]
         else
@@ -68,7 +71,9 @@ end
 "Transpose of prolong_line_at!: out (coarse along d) from f (fine along d)."
 @inline function restrict_line_at!(I::CartesianIndex, out, f, d, code)
     T = eltype(out); J = I[d]; m = size(out, d)
-    @inbounds if code == 1
+    @inbounds if code == 6
+        v = f[I]
+    elseif code == 1
         v = f[setdim(I, d, 2J)] + (f[setdim(I, d, 2J - 1)] + f[setdim(I, d, 2J + 1)]) / 2
     elseif code == 4
         v = f[setdim(I, d, 2J - 1)] + ((J > 1 ? f[setdim(I, d, 2J - 2)] : zero(T)) + (J < m ? f[setdim(I, d, 2J)] : zero(T))) / 2
@@ -118,7 +123,7 @@ function prolong_field!(out, c, buf, codes::NTuple{N,Int}) where {N}
     end
     return out
 end
-"Separable restriction of one field (transpose of the prolongation, times 1/2ᴺ)."
+"Separable restriction of one field (transpose of the prolongation, times 1/2ᴺ, N the number of coarsened directions)."
 function restrict_field!(out, f, buf, codes::NTuple{N,Int}) where {N}
     src = f
     for d in 1:N
@@ -126,7 +131,7 @@ function restrict_field!(out, f, buf, codes::NTuple{N,Int}) where {N}
         launch!(restrict_line_at!, dst, src, d, codes[d])
         src = dst
     end
-    launch!(scale_at!, out, one(eltype(out)) / 2^N)
+    launch!(scale_at!, out, one(eltype(out)) / 2^count(!=(6), codes))
     return out
 end
 
@@ -147,7 +152,8 @@ it. The pressure, boundary values and sources of the levels do not matter (the o
   `:cell_dirichlet` (cell centres, ghost = -value: Dirichlet at the wall), `:node` (nodes including the boundaries:
   2m - 1 -> m, fixed boundary nodes masked), `:cell_constant` (cell centres, 2m -> m, piecewise constant: each fine
   cell takes its parent's value; restriction: the mean of the two children). Staggered velocities: `(:face, :cell)` and
-  `(:cell, :face)` interpolate linearly across the faces; `(:face, :cell_constant)` and `(:cell_constant, :face)` are
+  `(:cell, :face)` interpolate linearly across the faces; `:keep`: the direction is not coarsened (identity transfer,
+  e.g. a thin direction of a pseudo-2D model); `(:face, :cell_constant)` and `(:cell_constant, :face)` are
   the flux-preserving (Raviart–Thomas) transfer, which keeps divergence-free fields divergence-free.
   Level ℓ + 1 must have the coarse sizes of level ℓ.
 - `kind`: `:bpx` (Bramble-Pasciak-Xu, additive: restriction, scaling by the level diagonals, prolongation; no coarse

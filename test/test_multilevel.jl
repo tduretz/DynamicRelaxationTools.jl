@@ -37,14 +37,16 @@ ml_stokes(n) = (s = setup_stokes2D(n; comp=false); s[3][1] .= [sin(3i / n) * cos
     @testset "transfers: restriction = prolongationᵀ / 2ᴺ" begin
         for (codes, nf) in (((1,), (15,)), ((2,), (16,)), ((3,), (16,)), ((4,), (17,)), ((1, 2), (15, 16)),
                             ((2, 1), (16, 15)), ((4, 3), (17, 8)), ((1, 2, 4), (7, 8, 9)), ((5,), (16,)),
-                            ((1, 5), (15, 16)), ((5, 1), (16, 15)), ((1, 5, 5), (7, 8, 6)))
+                            ((1, 5), (15, 16)), ((5, 1), (16, 15)), ((1, 5, 5), (7, 8, 6)),
+                            ((6,), (5,)), ((1, 6), (15, 3)), ((6, 2), (1, 16)), ((4, 6, 3), (9, 2, 8)))
             N  = length(nf); nc = ntuple(d -> MLT.coarse_length(codes[d], nf[d]), N)
+            Nc = count(!=(6), codes)                                        # coarsened directions (:keep: not)
             c  = randn(nc...); f = randn(nf...); Pc = zeros(nf...); Rf = zeros(nc...)
             pb = ntuple(d -> zeros(ntuple(q -> q <= d ? nf[q] : nc[q], N)...), N - 1)
             rb = ntuple(d -> zeros(ntuple(q -> q <= d ? nc[q] : nf[q], N)...), N - 1)
             MLT.prolong_field!(Pc, c, pb, codes); MLT.restrict_field!(Rf, f, rb, codes)
             # tolerance from the norms: the inner products of random fields may cancel (a relative test then fails)
-            @test dot(f, Pc) ≈ 2^N * dot(Rf, c) atol = 1e-12 * norm(f) * norm(Pc)
+            @test dot(f, Pc) ≈ 2^Nc * dot(Rf, c) atol = 1e-12 * norm(f) * norm(Pc)
         end
         # linear functions are interpolated exactly in the interior (faces, nodes)
         c = collect(1.0:7.0); f = zeros(15); MLT.prolong_field!(f, c, (), (1,)); @test f[2:14] ≈ collect(1.0:0.5:7.0)
@@ -53,6 +55,15 @@ ml_stokes(n) = (s = setup_stokes2D(n; comp=false); s[3][1] .= [sin(3i / n) * cos
         @test_throws ArgumentError MLT.coarse_length(2, 15)
         @test_throws ArgumentError MLT.layout_code(:edge)
         c = [1.0, 2.0, 3.0]; f = zeros(6); MLT.prolong_field!(f, c, (), (5,)); @test f == [1, 1, 2, 2, 3, 3]
+        # :keep: the direction is not coarsened (sizes kept, also 1), the transfers along it are the identity
+        @test MLT.layout_code(:keep) == 6
+        @test MLT.coarse_length(6, 1) == 1 && MLT.coarse_length(6, 2) == 2 && MLT.coarse_length(6, 7) == 7
+        c = randn(4); f = zeros(4); MLT.prolong_field!(f, c, (), (6,)); @test f == c
+        r = zeros(4); MLT.restrict_field!(r, c, (), (6,)); @test r == c
+        c = randn(7, 3); f = zeros(15, 3); MLT.prolong_field!(f, c, (zeros(15, 3),), (1, 6))
+        for j in 1:3                                                       # each column: the 1D prolongation
+            g = zeros(15); MLT.prolong_field!(g, c[:, j], (), (1,)); @test f[:, j] ≈ g
+        end
     end
 
     @testset "flux-preserving transfer: divergence-free coarse fields stay divergence-free" begin
@@ -105,6 +116,40 @@ ml_stokes(n) = (s = setup_stokes2D(n; comp=false); s[3][1] .= [sin(3i / n) * cos
         for k in (:bpx, :vcycle)
             @test it[(k, 128)] < 1.6 * it[(k, 32)] && it[(k, 128)] < it[(:jacobi, 128)] / 5
         end
+    end
+
+    @testset ":keep: a direction not coarsened (stack of 1D problems)" begin
+        # m independent 1D problems side by side (columns), the column direction kept on every level
+        function residual_columns!(R, u, k, b, Δx)
+            n = size(u, 1)
+            for j in axes(u, 2), i in 1:n
+                uw = i == 1 ? -u[1, j] : u[i-1, j]; ue = i == n ? -u[n, j] : u[i+1, j]      # Dirichlet 0 (ghost = -u)
+                R[i, j] = (k[i] * (u[i, j] - uw) - k[i+1] * (ue - u[i, j])) / Δx^2 - b[i, j]
+            end
+            return nothing
+        end
+        function setup_columns(n; m=3)
+            xv = LinRange(-0.5, 0.5, n + 1)
+            k  = @. 1 + 100 * ((1 + exp(-200 * (xv + 0.1)))^(-1) - (1 + exp(-200 * (xv - 0.1)))^(-1))
+            return zeros(n, m), zeros(n, m), (k, [Float64(j) for i in 1:n, j in 1:m], 1 / n)
+        end
+        res_vec!(R, x, k, b, Δx) = residual_columns!(reshape(R, :, 1), reshape(x, :, 1), k, reshape(b, :, 1), Δx)
+        setup_vec(n) = ((R, x, a) = setup_columns(n; m=1); (vec(R), vec(x), (a[1], vec(a[2]), a[3])))
+        keep = ((:cell_dirichlet, :keep),)
+        # one column, kept direction of size 1: the V-cycle of the plain 1D problem, iteration for iteration
+        for n in (128, 1024)
+            @test ml_dr_solve(residual_columns!, n -> setup_columns(n; m=1), n, :vcycle; layout=keep) ==
+                  ml_dr_solve(res_vec!, setup_vec, n, :vcycle; layout=(:cell_dirichlet,))
+        end
+        # three columns: far fewer iterations than Jacobi. (Not compared with one column: the repeated eigenvalues of
+        # the decoupled columns inflate the `:safe` Lanczos bound of λmax, 3.4 against 2.2 here, which slows AR-DR.)
+        jac = ml_dr_solve(residual_columns!, setup_columns, 1024, :jacobi; layout=keep)
+        for kd in (:bpx, :vcycle)
+            @test ml_dr_solve(residual_columns!, setup_columns, 1024, kd; layout=keep) < jac / 20
+        end
+        R, x, a = setup_columns(16); R8, x8, a8 = setup_columns(8)
+        @test_throws DimensionMismatch MultilevelPreconditioner(residual_columns!,
+            [(; R, x, args=a), (; R=R8[:, 1:2], x=x8[:, 1:2], args=a8)]; layout=keep)
     end
 
     @testset "star-patch smoother: SPD, robust in γ with the flux-preserving transfer" begin
