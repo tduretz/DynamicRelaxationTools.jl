@@ -13,7 +13,7 @@ makedocs(;
                 "User guide" => "guide.md",
                 "Method"     => "method.md",
                 "Validation" => "validation.md",
-                "API"        => "api.md"],
+                "API"        => ["api.md", "api_solvers.md"]],
 )
 
 get(ENV, "CI", "false") == "true" &&
