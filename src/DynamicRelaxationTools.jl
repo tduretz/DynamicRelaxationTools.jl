@@ -27,8 +27,9 @@ included.
   rediscretised coarse levels, matrix-free (DR iterations nearly independent of the resolution)
 - [`DRParams`](@ref), [`update_dr_parameters!`](@ref): DR iteration parameters, λmin-based damping (Rayleigh quotient)
   or AR-DR (adaptive-restart momentum)
-- [`PHControl`](@ref), [`ph_penalty`](@ref): Powell-Hestenes outer loops, inexact (balanced) inner solves and penalty
-  parameter from the viscosity field
+- [`PHControl`](@ref), [`ph_penalty`](@ref), [`PHDeflation`](@ref): Powell-Hestenes outer loops, inexact (balanced)
+  inner solves, penalty parameter from the viscosity field, and deflation of soft pressure modes (e.g. the level of
+  the pressure with a free surface)
 - [`Relaxation`](@ref), [`relax!`](@ref): linear or exponential relaxation of nonlinear quantities between DR
   iterations
 - [`StoppingCriterion`](@ref), [`residual_error!`](@ref): stopping tests combining relative and absolute (RMS,
@@ -76,7 +77,7 @@ export FSAIPreconditioner, fsai_preconditioner!, fsai_preconditioner, fsai_mul!,
 export StarPatches, patch_preconditioner!, patch_preconditioner, patch_solve!
 export MultilevelPreconditioner, multilevel_preconditioner!, multilevel_apply!, λmax_multilevel!
 export dr_coefficients, ardr_coefficients, λmin_rayleigh, zeros_like, cpu_threads!
-export PHControl, ph_begin!, ph_check!, ph_penalty, ph_penalty!
+export PHControl, ph_begin!, ph_check!, ph_penalty, ph_penalty!, PHDeflation, ph_deflate!, ph_deflation_reset!
 export Relaxation, relax!
 export StoppingCriterion, set_reference!, reset_reference!, reset_window!, residual_error!
 export lagrange_weights, Extrapolation, extrapolate!, reset_extrapolation!, restore_previous!

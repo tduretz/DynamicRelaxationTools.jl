@@ -88,6 +88,7 @@ ph_begin!
 ph_check!
 ph_penalty
 ph_penalty!
+PHDeflation
 ```
 
 ## Nonlinear quantities
